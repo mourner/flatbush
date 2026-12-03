@@ -232,6 +232,10 @@ export default class Flatbush {
 
         // Math.min/max propagate NaN, so the root bbox has a NaN if and only if some item does
         if (hasNaN(boxes, pos - 4)) throw new Error('Data has items with NaN coordinates.');
+        this.minX = boxes[pos - 4];
+        this.minY = boxes[pos - 3];
+        this.maxX = boxes[pos - 2];
+        this.maxY = boxes[pos - 1];
         this._pos = pos;
     }
 

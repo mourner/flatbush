@@ -182,6 +182,17 @@ test('reconstructs an index from array buffer at a byte offset', () => {
     assert.notEqual(index.byteOffset, index2.byteOffset);
 });
 
+test('uses stored coordinates for the bounds of a Float32 index', () => {
+    const index = new Flatbush(1, 16, Float32Array);
+    index.add(0.1, 0.2);
+    index.finish();
+
+    const bounds = [index.minX, index.minY, index.maxX, index.maxY];
+    const restored = Flatbush.from(index.data);
+    assert.deepEqual(index.search(index.minX, index.minY, index.maxX, index.maxY), [0]);
+    assert.deepEqual(bounds, [restored.minX, restored.minY, restored.maxX, restored.maxY]);
+});
+
 test('defaults to adding a point when not providing maxX/maxY', () => {
     const index = new Flatbush(1);
     index.add(10, 10);
