@@ -11,6 +11,9 @@ let radixScratch;
 /** @type {Uint32Array | undefined} */
 let smallCounts;
 
+const EMPTY_IDS = new Uint32Array(0);
+const EMPTY_DISTS = new Float64Array(0);
+
 export default class Flatbush {
 
     /**
@@ -28,7 +31,7 @@ export default class Flatbush {
             throw new Error('Data must be an instance of ArrayBuffer or SharedArrayBuffer.');
         }
 
-        const [magic, versionAndType] = new Uint8Array(data, byteOffset + 0, 2);
+        const [magic, versionAndType] = new Uint8Array(data, byteOffset, 2);
         if (magic !== 0xfb) {
             throw new Error('Data does not appear to be in a Flatbush format.');
         }
@@ -60,7 +63,7 @@ export default class Flatbush {
         if (!Number.isInteger(+numItems) || numItems <= 0) throw new Error(`Unexpected numItems value: ${numItems}.`);
 
         const arrayTypeIndex = ARRAY_TYPES.indexOf(ArrayType);
-        if (arrayTypeIndex < 0) throw new Error(`Unexpected typed array class: ${ArrayType?.name}.`);
+        if (arrayTypeIndex < 0) throw new Error(`Unexpected typed array class: ${ArrayType == null ? undefined : ArrayType.name}.`);
 
         this.numItems = +numItems;
         this.nodeSize = Math.min(Math.max(Math.floor(nodeSize) || 2, 2), 65535);
@@ -87,36 +90,27 @@ export default class Flatbush {
         /** @type {new(b: ArrayBufferLike, o: number, l: number) => Uint16Array | Uint32Array} */
         const IdxCtor = this.IndexArrayType;
 
+        this.data = data || new ArrayBufferType(8 + nodesByteSize + numNodes * this.IndexArrayType.BYTES_PER_ELEMENT);
+        this._boxes = new BoxCtor(this.data, byteOffset + 8, numNodes * 4);
+        this._indices = new IdxCtor(this.data, byteOffset + 8 + nodesByteSize, numNodes);
+
+        this._pos = 0;
+        this.minX = Infinity;
+        this.minY = Infinity;
+        this.maxX = -Infinity;
+        this.maxY = -Infinity;
+
         if (data) {
-            this.data = data;
-            this._boxes = new BoxCtor(data, byteOffset + 8, numNodes * 4);
-            this._indices = new IdxCtor(data, byteOffset + 8 + nodesByteSize, numNodes);
-
-            this._pos = numNodes * 4;
-            this.minX = this._boxes[this._pos - 4];
-            this.minY = this._boxes[this._pos - 3];
-            this.maxX = this._boxes[this._pos - 2];
-            this.maxY = this._boxes[this._pos - 1];
-            if (hasNaN(this._boxes, this._pos - 4)) throw new Error('Data has items with NaN coordinates.');
-
+            readRoot(this);
         } else {
-            const data = this.data = new ArrayBufferType(8 + nodesByteSize + numNodes * this.IndexArrayType.BYTES_PER_ELEMENT);
-            this._boxes = new BoxCtor(data, 8, numNodes * 4);
-            this._indices = new IdxCtor(data, 8 + nodesByteSize, numNodes);
-            this._pos = 0;
-            this.minX = Infinity;
-            this.minY = Infinity;
-            this.maxX = -Infinity;
-            this.maxY = -Infinity;
-
-            new Uint8Array(data, 0, 2).set([0xfb, (VERSION << 4) + arrayTypeIndex]);
-            new Uint16Array(data, 2, 1)[0] = this.nodeSize;
-            new Uint32Array(data, 4, 1)[0] = this.numItems;
+            new Uint8Array(this.data, 0, 2).set([0xfb, (VERSION << 4) + arrayTypeIndex]);
+            new Uint16Array(this.data, 2, 1)[0] = this.nodeSize;
+            new Uint32Array(this.data, 4, 1)[0] = this.numItems;
         }
 
         // neighbors: a binary min-heap of node and item ids by squared distance, grown on demand and kept between calls
-        this._heapIds = new Uint32Array(64);
-        this._heapDists = new Float64Array(64);
+        this._heapIds = EMPTY_IDS;
+        this._heapDists = EMPTY_DISTS;
         this._heapSize = 0;
     }
 
@@ -131,7 +125,6 @@ export default class Flatbush {
         const ArrayBufferType = /** @type {ArrayBufferConstructor} */ (this.data.constructor);
         const trimmed = new Flatbush(numAdded, this.nodeSize, this.ArrayType, ArrayBufferType);
         trimmed._boxes.set(this._boxes.subarray(0, numAdded * 4));
-        trimmed._indices.set(this._indices.subarray(0, numAdded));
 
         // adopt the smaller storage; _pos, bbox and the heap are already correct on `this`
         this.numItems = numAdded;
@@ -153,9 +146,7 @@ export default class Flatbush {
      */
     add(minX, minY, maxX = minX, maxY = minY) {
         const pos = this._pos;
-        const index = pos >> 2;
         const boxes = this._boxes;
-        this._indices[index] = index;
         boxes[pos] = minX;
         boxes[pos + 1] = minY;
         boxes[pos + 2] = maxX;
@@ -167,7 +158,7 @@ export default class Flatbush {
         if (maxX > this.maxX) this.maxX = maxX;
         if (maxY > this.maxY) this.maxY = maxY;
 
-        return index;
+        return pos >> 2;
     }
 
     /** Perform indexing of the added rectangles. */
@@ -176,8 +167,11 @@ export default class Flatbush {
             throw new Error(`Added ${this._pos >> 2} items when expected ${this.numItems}.`);
         }
         const {_boxes: boxes, numItems, minX, minY, nodeSize, _indices: indices, _levelBounds: levelBounds} = this;
-        // with only one node, there's nothing to sort
-        if (numItems > nodeSize) {
+
+        if (numItems <= nodeSize) {
+            // A single node keeps insertion order. Otherwise the radix sort generates the ids.
+            for (let i = 0; i < numItems; i++) indices[i] = i;
+        } else {
             const width = (this.maxX - minX) || 1;
             const height = (this.maxY - minY) || 1;
             if (!radixScratch) radixScratch = new Uint32Array(5120);
@@ -242,13 +236,7 @@ export default class Flatbush {
             }
         }
 
-        // Math.min/max propagate NaN, so the root bbox has a NaN if and only if some item does
-        if (hasNaN(boxes, pos - 4)) throw new Error('Data has items with NaN coordinates.');
-        this.minX = boxes[pos - 4];
-        this.minY = boxes[pos - 3];
-        this.maxX = boxes[pos - 2];
-        this.maxY = boxes[pos - 1];
-        this._pos = pos;
+        readRoot(this);
     }
 
     /**
@@ -476,9 +464,12 @@ export default class Flatbush {
     _push(id, dist) {
         let pos = this._heapSize++;
         if (pos === this._heapIds.length) {
-            const ids = new Uint32Array(pos * 2), dists = new Float64Array(pos * 2);
-            ids.set(this._heapIds);
-            dists.set(this._heapDists);
+            const capacity = pos * 2 || 64;
+            const ids = new Uint32Array(capacity), dists = new Float64Array(capacity);
+            if (pos) {
+                ids.set(this._heapIds);
+                dists.set(this._heapDists);
+            }
             this._heapIds = ids;
             this._heapDists = dists;
         }
@@ -513,12 +504,20 @@ export default class Flatbush {
     }
 }
 
-/**
- * @param {TypedArray} boxes
- * @param {number} pos
- */
-function hasNaN(boxes, pos) {
-    return isNaN(boxes[pos]) || isNaN(boxes[pos + 1]) || isNaN(boxes[pos + 2]) || isNaN(boxes[pos + 3]);
+/** @param {Flatbush} index */
+function readRoot(index) {
+    const boxes = index._boxes;
+    const pos = boxes.length - 4;
+    const minX = boxes[pos], minY = boxes[pos + 1], maxX = boxes[pos + 2], maxY = boxes[pos + 3];
+    // Math.min/max propagate NaN from any item to the root.
+    if (isNaN(minX) || isNaN(minY) || isNaN(maxX) || isNaN(maxY)) {
+        throw new Error('Data has items with NaN coordinates.');
+    }
+    index._pos = boxes.length;
+    index.minX = minX;
+    index.minY = minY;
+    index.maxX = maxX;
+    index.maxY = maxY;
 }
 
 /**

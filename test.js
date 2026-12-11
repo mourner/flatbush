@@ -208,16 +208,17 @@ test('throws an error if added fewer items than the index size', () => {
 });
 
 test('trims an over-allocated index to the number of added items', () => {
-    const numAdded = 50;
-    const index = new Flatbush(data.length / 4);
-    for (let i = 0; i < 4 * numAdded; i += 4) {
-        index.add(data[i], data[i + 1], data[i + 2], data[i + 3]);
-    }
-    index.trim();
-    index.finish();
+    for (const numAdded of [16, 17, 50]) {
+        const index = new Flatbush(data.length / 4);
+        for (let i = 0; i < 4 * numAdded; i += 4) {
+            index.add(data[i], data[i + 1], data[i + 2], data[i + 3]);
+        }
+        index.trim();
+        index.finish();
 
-    assert.equal(index.numItems, numAdded);
-    assert.deepEqual(new Uint8Array(index.data), new Uint8Array(createSmallIndex(numAdded).data));
+        assert.equal(index.numItems, numAdded);
+        assert.deepEqual(new Uint8Array(index.data), new Uint8Array(createSmallIndex(numAdded).data));
+    }
 });
 
 test('throws an error if searching before indexing', () => {
@@ -274,6 +275,15 @@ test('performs a k-nearest-neighbors query with all items', () => {
     const index = createIndex();
     const ids = index.neighbors(50, 50);
     assert.equal(ids.length, data.length >> 2);
+});
+
+test('neighbors grows and reuses the heap for a wide node', () => {
+    const index = new Flatbush(256, 256);
+    for (let i = 0; i < 256; i++) index.add(i, 0);
+    index.finish();
+
+    assert.deepEqual(index.neighbors(0, 0, 3), [0, 1, 2]);
+    assert.deepEqual(index.neighbors(255, 0, 3), [255, 254, 253]);
 });
 
 test('returns index of newly-added rectangle', () => {
