@@ -385,10 +385,9 @@ export default class Flatbush {
         let bound = maxDistSquared;
         let nearest = -1;
 
-        // Tree nodes and leaves share the queue; encode leaves with LSB = 1 so we can tell them
-        // apart with `& 1`. Seed with the root node — any priority works since the queue is empty.
+        // Node offsets are multiples of four, so only leaf ids need encoding (low bit set).
         this._heapSize = 0;
-        this._push((boxes.length - 4) << 1, 0);
+        this._push(boxes.length - 4, 0);
 
         while (this._heapSize) {
             // No queued subtree can improve on the best leaf already found.
@@ -403,17 +402,16 @@ export default class Flatbush {
                 continue;
             }
 
-            const nodeIndex = top >>> 1;
-            const isLeafLevel = nodeIndex < numItems4;
-            const end = Math.min(nodeIndex + nodeSize4, upperBound(nodeIndex, levelBounds));
+            const isLeafLevel = top < numItems4;
+            const end = Math.min(top + nodeSize4, upperBound(top, levelBounds));
 
-            for (let pos = nodeIndex; pos < end; pos += 4) {
+            for (let pos = top; pos < end; pos += 4) {
                 const minX = boxes[pos];
                 const minY = boxes[pos + 1];
                 const maxX = boxes[pos + 2];
                 const maxY = boxes[pos + 3];
-                const dx = Math.max(Math.max(minX - x, x - maxX), 0);
-                const dy = Math.max(Math.max(minY - y, y - maxY), 0);
+                const dx = Math.max(0, minX - x, x - maxX);
+                const dy = Math.max(0, minY - y, y - maxY);
                 const dist = dx * dx + dy * dy;
                 if (dist > bound) continue;
 
@@ -428,7 +426,7 @@ export default class Flatbush {
                         }
                     }
                 } else {
-                    this._push(childIndex << 1, dist); // node (even id)
+                    this._push(childIndex, dist); // node (even id)
                 }
             }
         }
@@ -470,7 +468,8 @@ export default class Flatbush {
         let pos = 0;
         while (pos < half) {
             const left = (pos << 1) + 1;
-            const child = left + (+(left + 1 < last) & +(dists[left + 1] < dists[left]));
+            // With no right child, dists[left + 1] is dist itself, so picking it stops the sift.
+            const child = left + +(dists[left + 1] < dists[left]);
             if (dists[child] >= dist) break;
             ids[pos] = ids[child];
             dists[pos] = dists[child];

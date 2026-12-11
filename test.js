@@ -297,7 +297,7 @@ test('neighbors grows and reuses the heap for a wide node', () => {
     index.finish();
 
     assert.deepEqual(index.neighbors(0, 0, 3), [0, 1, 2]);
-    assert.deepEqual(index.neighbors(255, 0, 3), [255, 254, 253]);
+    assert.deepEqual(index.neighbors(255, 0), Array.from({length: 256}, (_, i) => 255 - i));
 });
 
 test('returns index of newly-added rectangle', () => {
