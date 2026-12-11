@@ -68,9 +68,9 @@ const searchTests = [
 ];
 for (const t of searchTests) t.boxes = makeQueryBoxes(t.area, t.count);
 
-function buildIndex() {
-    const index = new Flatbush(N, nodeSize);
-    for (let i = 0; i < coords.length; i += 4) {
+function buildIndex(count, offset) {
+    const index = new Flatbush(count, nodeSize);
+    for (let i = offset, end = offset + count * 4; i < end; i += 4) {
         index.add(
             coords[i],
             coords[i + 1],
@@ -81,20 +81,24 @@ function buildIndex() {
     return index;
 }
 
-const index = buildIndex();
+const index = buildIndex(N, 0);
 console.log(`index size: ${index.data.byteLength.toLocaleString()} bytes\n`);
 
-function benchIndex() {
+// Split the same input into batches to exercise all three indexing paths.
+function benchIndex(count) {
+    const batches = Math.floor(N / count);
     const times = [];
-    // warmed up above
-    for (let r = 0; r < REPS; r++) {
+    for (let r = -1; r < REPS; r++) {
         const start = performance.now();
-        buildIndex();
-        times.push(performance.now() - start);
+        for (let i = 0; i < batches; i++) buildIndex(count, i * count * 4);
+        if (r >= 0) times.push(performance.now() - start);
     }
-    console.log(`${label(`index ${N} boxes`)} ${stats(times)}`);
+    const name = batches === 1 ? `index ${count} boxes` : `index ${batches} × ${count} boxes`;
+    console.log(`${label(name)} ${stats(times)}`);
 }
-benchIndex();
+benchIndex(N);
+benchIndex(1000);
+benchIndex(16);
 
 // accumulator to prevent dead-code elimination of search results
 let sink = 0;

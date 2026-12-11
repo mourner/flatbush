@@ -89,11 +89,11 @@ Must be called before `index.finish()`.
 
 Performs indexing of the added rectangles.
 Their number must match the one provided when creating a `Flatbush` object (or call [`index.trim()`](#indextrim) first if you added fewer).
-Throws if any of the rectangles has `NaN` coordinates.
+Throws if any stored coordinate is `NaN`. Integer arrays convert `NaN` to zero when you call `add()`.
 
 #### `index.search(minX, minY, maxX, maxY[, filterFn])`
 
-Returns an array of indices of items intersecting or touching a given bounding box. Item indices refer to the value returned by [`index.add()`](#indexaddminx-miny-maxx-maxy).
+Returns an array of indices of items intersecting or touching a given bounding box, in no particular order. Item indices refer to the value returned by [`index.add()`](#indexaddminx-miny-maxx-maxy).
 
 ```js
 const ids = index.search(10, 10, 20, 20);
@@ -142,12 +142,12 @@ Unlike `search`, it shouldn't be used for handling results.
 
 Recreates a Flatbush index from raw `ArrayBuffer` or `SharedArrayBuffer` data
 (that's exposed as `index.data` on a previously indexed Flatbush instance).
-Very useful for transferring or sharing indices between threads or storing them in a file.
+If the index starts inside a larger buffer, pass its offset in bytes as `byteOffset` (a multiple of 8).
 
 ### Properties
 
 - `data`: array buffer that holds the index.
-- `minX`, `minY`, `maxX`, `maxY`: bounding box of the data.
+- `minX`, `minY`, `maxX`, `maxY`: bounding box of the stored coordinates after `finish()`, including any rounding by `ArrayType`.
 - `numItems`: number of stored items.
 - `nodeSize`: maximum number of children per tree node.
 - `ArrayType`: array type used for internal coordinates storage.
@@ -155,20 +155,24 @@ Very useful for transferring or sharing indices between threads or storing them 
 
 ## Performance
 
-Running `node bench.js` on a MacBook Pro (M1 Pro, Node v26):
+Best of 10 runs of `node bench.js` on a MacBook Pro (M1 Pro, Node v26).
+The indexing benchmarks split the same million rectangles into batches of different sizes.
+All queries use the single million-item index.
 
 bench | flatbush
 --- | ---
-index 1,000,000 rectangles | 44ms
-100 searches 10% area | 44ms
-1000 searches 1% area | 63ms
-10000 searches 0.1% area | 146ms
-10000 searches 0.01% area | 61ms
-10000 searches 0.001% area | 34ms
-10000 collides 0.1% area | 21ms
+index 1,000,000 rectangles | 34ms
+index 1,000 batches of 1,000 rectangles | 28ms
+index 62,500 batches of 16 rectangles | 26ms
+100 searches 10% area | 42ms
+1000 searches 1% area | 60ms
+10000 searches 0.1% area | 135ms
+10000 searches 0.01% area | 52ms
+10000 searches 0.001% area | 28ms
+10000 collides 0.1% area | 17ms
 10000 searches of 1 neighbor | 19ms
-10000 searches of 100 neighbors | 129ms
-1 search of 1,000,000 neighbors | 88ms
+10000 searches of 100 neighbors | 137ms
+1 search of 1,000,000 neighbors | 90ms
 
 ## Ports
 
