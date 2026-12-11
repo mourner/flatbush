@@ -176,7 +176,7 @@ export default class Flatbush {
             // radix sort is much faster on large inputs, but its setup costs dominate on small ones;
             // it also needs scratch space of the same size, allocated here as the second half
             const useRadix = numItems >= 1024;
-            const hilbertValues = new Int32Array(useRadix ? numItems * 2 : numItems);
+            const hilbertValues = new Uint32Array(useRadix ? numItems * 2 : numItems);
             const hilbertMax = (1 << 16) - 1;
             const sx = hilbertMax / width;
             const sy = hilbertMax / height;
@@ -533,7 +533,7 @@ let radixCounts; // counts for digits of 11, 11 and 10 bits, allocated on first 
 
 /**
  * Sort item ids by Hilbert value with three LSD radix passes, then reorder boxes to match.
- * @param {Int32Array} values Hilbert values, followed by scratch space of the same size
+ * @param {Uint32Array} values Hilbert values, followed by scratch space of the same size
  * @param {TypedArray} boxes
  * @param {Uint16Array | Uint32Array} indices
  * @param {number} n
@@ -542,14 +542,13 @@ let radixCounts; // counts for digits of 11, 11 and 10 bits, allocated on first 
 function radixSort(values, boxes, indices, n, ArrayType) {
     if (!radixCounts) radixCounts = new Uint32Array(5120);
     const counts = radixCounts.fill(0);
-    const ids = new Uint32Array(values.buffer, 4 * n, n);
+    const ids = values.subarray(n);
 
-    // the top digit flips its high bit to undo the signed offset applied in hilbert()
     for (let i = 0; i < n; i++) {
         const k = values[i];
         counts[k & 2047]++;
         counts[2048 + ((k >> 11) & 2047)]++;
-        counts[4096 + ((k >>> 22) ^ 512)]++;
+        counts[4096 + (k >>> 22)]++;
     }
     for (let i = 0, lo = 0, mid = 0, hi = 0; i < 2048; i++) {
         const c = counts[i];
@@ -571,7 +570,7 @@ function radixSort(values, boxes, indices, n, ArrayType) {
     }
     for (let i = 0; i < n; i++) {
         const id = ids[i];
-        indices[counts[4096 + ((values[id] >>> 22) ^ 512)]++] = id;
+        indices[counts[4096 + (values[id] >>> 22)]++] = id;
     }
 
     const col = new ArrayType(/** @type {ArrayBuffer} */ (values.buffer), 0, n);
@@ -583,7 +582,7 @@ function radixSort(values, boxes, indices, n, ArrayType) {
 
 /**
  * Custom quicksort that partially sorts bbox data alongside the hilbert values.
- * @param {Int32Array} values
+ * @param {Uint32Array} values
  * @param {TypedArray} boxes
  * @param {Uint16Array | Uint32Array} indices
  * @param {number} left
@@ -621,7 +620,7 @@ function sort(values, boxes, indices, left, right, nodeSize) {
 
 /**
  * Swap two values and two corresponding boxes.
- * @param {Int32Array} values
+ * @param {Uint32Array} values
  * @param {TypedArray} boxes
  * @param {Uint16Array | Uint32Array} indices
  * @param {number} i
@@ -653,51 +652,37 @@ function swap(values, boxes, indices, i, j) {
     indices[j] = e;
 }
 
-/**
- * Fast Hilbert curve algorithm by https://threadlocalmutex.com/
- * Ported from C++ https://github.com/rawrunprotected/hilbert_curves (public domain)
- * @param {number} x
- * @param {number} y
- */
+// Process four Hilbert curve levels at a time. Each table entry maps the current
+// orientation and four bits of each coordinate to the next orientation and a byte of distance.
+const SWAP = 1 << 8;
+const FLIP = 1 << 9;
+const hilbertTable = new Uint16Array(1024);
+for (let i = 0; i < hilbertTable.length; i++) {
+    let state = i & (SWAP | FLIP);
+    let value = 0;
+    for (let bit = 3; bit >= 0; bit--) {
+        let x = (i >> (bit + 4)) & 1;
+        let y = (i >> bit) & 1;
+        if (state & SWAP) [x, y] = [y, x];
+        if (state & FLIP) {
+            x ^= 1;
+            y ^= 1;
+        }
+        value = (value << 2) | (x << 1) | (x ^ y);
+        // The first and last quadrants change the orientation of the subcurve.
+        if (!y) state ^= x ? SWAP | FLIP : SWAP;
+    }
+    hilbertTable[i] = state | value;
+}
+
+/** @param {number} x @param {number} y */
 function hilbert(x, y) {
-    let a = x ^ y;
-    let b = 0xFFFF ^ a;
-    let c = 0xFFFF ^ (x | y);
-    let d = x & (y ^ 0xFFFF);
-
-    let A = a | (b >> 1);
-    let B = (a >> 1) ^ a;
-    let C = c ^ ((c >> 1) ^ (b & (d >> 1)));
-    let D = d ^ ((a & (c >> 1)) ^ (d >> 1));
-
-    a = (A & (A >> 2)) ^ (B & (B >> 2));
-    b = (A & (B >> 2)) ^ (B & ((A ^ B) >> 2));
-    c = C ^ ((A & (C >> 2)) ^ (B & (D >> 2)));
-    d = D ^ ((B & (C >> 2)) ^ ((A ^ B) & (D >> 2)));
-
-    A = (a & (a >> 4)) ^ (b & (b >> 4));
-    B = (a & (b >> 4)) ^ (b & ((a ^ b) >> 4));
-    C = c ^ ((a & (c >> 4)) ^ (b & (d >> 4)));
-    D = d ^ ((b & (c >> 4)) ^ ((a ^ b) & (d >> 4)));
-
-    c = C ^ ((A & (C >> 8)) ^ (B & (D >> 8)));
-    d = D ^ ((B & (C >> 8)) ^ ((A ^ B) & (D >> 8)));
-
-    c ^= c >> 1;
-    d ^= d >> 1;
-    a = x ^ y;
-    b = d | (0xFFFF ^ (a | c));
-
-    a = (a | (a << 8)) & 0x00FF00FF;
-    a = (a | (a << 4)) & 0x0F0F0F0F;
-    a = (a | (a << 2)) & 0x33333333;
-    a = (a | (a << 1)) & 0x55555555;
-
-    b = (b | (b << 8)) & 0x00FF00FF;
-    b = (b | (b << 4)) & 0x0F0F0F0F;
-    b = (b | (b << 2)) & 0x33333333;
-    b = (b | (b << 1)) & 0x55555555;
-
-    // shift into signed SMI range for performance
-    return (((b << 1) | a) >>> 0) - 0x80000000;
+    let value = 0;
+    let entry = 0;
+    for (let shift = 12; shift >= 0; shift -= 4) {
+        const xy = (((x >> shift) & 15) << 4) | ((y >> shift) & 15);
+        entry = hilbertTable[(entry & (SWAP | FLIP)) | xy];
+        value = (value << 8) | (entry & 255);
+    }
+    return value >>> 0;
 }

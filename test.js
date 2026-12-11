@@ -358,6 +358,24 @@ test('sorting should work with duplicates', () => {
     });
 });
 
+test('Hilbert order visits adjacent grid points across byte boundaries', () => {
+    for (const shift of [0, 4, 8, 11]) {
+        const index = new Flatbush(32 * 32 + 1);
+        for (let y = 0; y < 32; y++) {
+            for (let x = 0; x < 32; x++) index.add(x << shift, y << shift);
+        }
+        index.add(65535, 65535); // keep the mapping to 16-bit coordinates exact
+        index.finish();
+
+        const ids = [...index._indices.subarray(0, index.numItems)].filter(i => i < 1024);
+        assert.equal(ids[0], 0);
+        for (let i = 1; i < ids.length; i++) {
+            const a = ids[i - 1], b = ids[i];
+            assert.equal(Math.abs((a & 31) - (b & 31)) + Math.abs((a >> 5) - (b >> 5)), 1);
+        }
+    }
+});
+
 test('sorting preserves item coordinates and query results across array types and tree shapes', () => {
     let seed = 123456789;
     const random = () => {
