@@ -253,55 +253,38 @@ export default class Flatbush {
             throw new Error('Data not yet indexed - call index.finish().');
         }
         const {_boxes: boxes, _levelBounds: levelBounds, _indices: indices, nodeSize} = this;
-        const numItems4 = this.numItems * 4;
 
-        /** @type {number | undefined} */
-        let nodeIndex = boxes.length - 4;
-        let level = levelBounds.length - 1; // start at the root level
-        const q = [];
+        const q = [boxes.length - 4, levelBounds.length - 1]; // stack of (node offset, level) pairs
         const results = [];
 
-        let contained = false; // whether the current node's bbox is fully inside the query
-
-        while (nodeIndex !== undefined) {
-            // find the end index of the node, capped at the level boundary
-            const end = Math.min(nodeIndex + nodeSize * 4, levelBounds[level]);
-            const isNode = nodeIndex >= numItems4;
-
-            if (contained) {
-                this._collectContained(nodeIndex, end, level, numItems4, results, filterFn);
-
-            } else {
-                // search through child nodes
-                for (let /** @type {number} */ pos = nodeIndex; pos < end; pos += 4) {
-                    // check if node bbox intersects with query bbox
-                    const x0 = boxes[pos];
-                    if (maxX < x0) continue;
-                    const y0 = boxes[pos + 1];
-                    if (maxY < y0) continue;
-                    const x1 = boxes[pos + 2];
-                    if (minX > x1) continue;
-                    const y1 = boxes[pos + 3];
-                    if (minY > y1) continue;
-
-                    const index = indices[pos >> 2] | 0;
-
-                    if (isNode) {
-                        // node intersects; flag it as contained if its bbox is fully inside the query
-                        const c = +(minX <= x0 && minY <= y0 && maxX >= x1 && maxY >= y1);
-                        q.push(index | c, level - 1); // node; add it and its level to the search queue
-
-                    } else if (filterFn === undefined || filterFn(index, x0, y0, x1, y1)) {
-                        results.push(index); // leaf item
-                    }
-                }
+        while (q.length) {
+            const level = /** @type {number} */ (q.pop());
+            const nodeIndex = /** @type {number} */ (q.pop());
+            if (nodeIndex & 1) {
+                this._collectContained(nodeIndex - 1, level, results, filterFn);
+                continue;
             }
 
-            level = /** @type {number} */ (q.pop());
-            nodeIndex = q.pop();
-            if (nodeIndex !== undefined) {
-                contained = (nodeIndex & 1) === 1;
-                nodeIndex &= ~1;
+            const end = Math.min(nodeIndex + nodeSize * 4, levelBounds[level]);
+            const isNode = level !== 0;
+            for (let pos = nodeIndex; pos < end; pos += 4) {
+                // Combine the four rejection tests into one branch.
+                const x0 = boxes[pos];
+                const y0 = boxes[pos + 1];
+                const x1 = boxes[pos + 2];
+                const y1 = boxes[pos + 3];
+                if (+(maxX < x0) | +(maxY < y0) | +(minX > x1) | +(minY > y1)) continue;
+
+                const index = indices[pos >> 2] | 0;
+
+                if (isNode) {
+                    // Node offsets are multiples of four, so bit 0 can flag full containment.
+                    const c = +(minX <= x0 && minY <= y0 && maxX >= x1 && maxY >= y1);
+                    q.push(index | c, level - 1);
+
+                } else if (filterFn === undefined || filterFn(index, x0, y0, x1, y1)) {
+                    results.push(index); // leaf item
+                }
             }
         }
 
@@ -312,19 +295,20 @@ export default class Flatbush {
      * Collect all leaves of a subtree that's fully inside the query, skipping intersection tests.
      * Because the tree is packed bottom-up, those leaves occupy one contiguous block of the leaf
      * level, so we skip traversal entirely: descend to the first leaf, then sweep the flat range.
-     * @param {number} nodeIndex
-     * @param {number} end
+     * @param {number} pos
      * @param {number} level
-     * @param {number} numItems4
      * @param {number[]} results
      * @param {((index: number, x0: number, y0: number, x1: number, y1: number) => unknown) | undefined} filterFn
      */
-    _collectContained(nodeIndex, end, level, numItems4, results, filterFn) {
-        const boxes = this._boxes;
-        const indices = this._indices;
-        let pos = nodeIndex;
-        for (let l = level; l > 0; l--) pos = indices[pos >> 2];
-        const leafEnd = Math.min(pos + (end - nodeIndex) * this.nodeSize ** level, numItems4);
+    _collectContained(pos, level, results, filterFn) {
+        const {_boxes: boxes, _indices: indices, nodeSize} = this;
+        let span = nodeSize * 4;
+        for (let l = level; l > 0; l--) {
+            pos = indices[pos >> 2];
+            span *= nodeSize;
+        }
+        // Only the last subtree at each level can be partially filled.
+        const leafEnd = Math.min(pos + span, this.numItems * 4);
         if (filterFn === undefined) {
             for (; pos < leafEnd; pos += 4) results.push(indices[pos >> 2] | 0);
         } else {
@@ -349,24 +333,19 @@ export default class Flatbush {
             throw new Error('Data not yet indexed - call index.finish().');
         }
         const {_boxes: boxes, _levelBounds: levelBounds, _indices: indices, nodeSize} = this;
-        const numItems4 = this.numItems * 4;
-        /** @type {number | undefined} */
-        let nodeIndex = boxes.length - 4;
-        let level = levelBounds.length - 1; // start at the root level
-        const q = [];
+        const q = [boxes.length - 4, levelBounds.length - 1]; // stack of (node offset, level) pairs
 
-        while (nodeIndex !== undefined) {
+        while (q.length) {
+            const level = /** @type {number} */ (q.pop());
+            const nodeIndex = /** @type {number} */ (q.pop());
             const end = Math.min(nodeIndex + nodeSize * 4, levelBounds[level]);
-            const isNode = nodeIndex >= numItems4;
-            for (let /** @type {number} */ pos = nodeIndex; pos < end; pos += 4) {
+            const isNode = level !== 0;
+            for (let pos = nodeIndex; pos < end; pos += 4) {
                 const x0 = boxes[pos];
-                if (maxX < x0) continue;
                 const y0 = boxes[pos + 1];
-                if (maxY < y0) continue;
                 const x1 = boxes[pos + 2];
-                if (minX > x1) continue;
                 const y1 = boxes[pos + 3];
-                if (minY > y1) continue;
+                if (+(maxX < x0) | +(maxY < y0) | +(minX > x1) | +(minY > y1)) continue;
                 const index = indices[pos >> 2] | 0;
                 if (isNode) {
                     // a node fully inside the query has at least one item inside it too
@@ -376,8 +355,6 @@ export default class Flatbush {
                     return true;
                 }
             }
-            level = /** @type {number} */ (q.pop());
-            nodeIndex = q.pop();
         }
         return false;
     }

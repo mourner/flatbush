@@ -126,6 +126,20 @@ test('performs bbox search', () => {
     assert.deepEqual(results.sort(compare), [57, 59, 58, 59, 48, 53, 52, 56, 40, 42, 43, 43, 43, 41, 47, 43].sort(compare));
 });
 
+test('collects a fully contained tree with a partial last node', () => {
+    const index = new Flatbush(65, 4);
+    for (let i = 0; i < 65; i++) index.add(i, i);
+    index.finish();
+
+    const ids = index.search(0, 0, 64, 64);
+    const filtered = index.search(0, 0, 64, 64, (i, x0, y0, x1, y1) => {
+        assert.deepEqual([x0, y0, x1, y1], [i, i, i, i]);
+        return i % 2 === 0;
+    });
+    assert.deepEqual(filtered, ids.filter(i => i % 2 === 0));
+    assert.deepEqual(ids.sort(compare), Array.from({length: 65}, (_, i) => i));
+});
+
 test('checks for collisions with an early exit', () => {
     for (const nodeSize of [2, 16]) {
         const index = createSmallIndex(100, nodeSize);
