@@ -4,6 +4,13 @@ const VERSION = 3; // serialized format version
 /** @typedef {Int8ArrayConstructor | Uint8ArrayConstructor | Uint8ClampedArrayConstructor | Int16ArrayConstructor | Uint16ArrayConstructor | Int32ArrayConstructor | Uint32ArrayConstructor | Float32ArrayConstructor | Float64ArrayConstructor} TypedArrayConstructor */
 /** @typedef {Int8Array | Uint8Array | Uint8ClampedArray | Int16Array | Uint16Array | Int32Array | Uint32Array | Float32Array | Float64Array} TypedArray */
 
+// Small sorts use 2048 keys, 2048 ids and 1024 counts. Large sorts use all 5120 slots for counts.
+const RADIX_THRESHOLD = 2048;
+/** @type {Uint32Array | undefined} */
+let radixScratch;
+/** @type {Uint32Array | undefined} */
+let smallCounts;
+
 export default class Flatbush {
 
     /**
@@ -173,10 +180,8 @@ export default class Flatbush {
         if (numItems > nodeSize) {
             const width = (this.maxX - minX) || 1;
             const height = (this.maxY - minY) || 1;
-            // radix sort is much faster on large inputs, but its setup costs dominate on small ones;
-            // it also needs scratch space of the same size, allocated here as the second half
-            const useRadix = numItems >= 1024;
-            const hilbertValues = new Uint32Array(useRadix ? numItems * 2 : numItems);
+            if (!radixScratch) radixScratch = new Uint32Array(5120);
+            const hilbertValues = numItems < RADIX_THRESHOLD ? radixScratch : new Uint32Array(numItems * 2);
             const hilbertMax = (1 << 16) - 1;
             const sx = hilbertMax / width;
             const sy = hilbertMax / height;
@@ -192,11 +197,18 @@ export default class Flatbush {
                 hilbertValues[i] = hilbert(x, y);
             }
 
-            // sort items by their Hilbert value (for packing later)
-            if (useRadix) {
-                radixSort(hilbertValues, boxes, indices, numItems, this.ArrayType);
+            if (numItems < RADIX_THRESHOLD) {
+                if (!smallCounts) smallCounts = radixScratch.subarray(2 * RADIX_THRESHOLD);
+                radixSort4(hilbertValues, indices, numItems, smallCounts);
             } else {
-                sort(hilbertValues, boxes, indices, 0, numItems - 1, nodeSize);
+                radixSort3(hilbertValues, indices, numItems, radixScratch);
+            }
+
+            // Reuse the sort buffer to reorder boxes one coordinate at a time.
+            const col = new this.ArrayType(/** @type {ArrayBuffer} */ (hilbertValues.buffer), 0, numItems);
+            for (let c = 0; c < 4; c++) {
+                for (let i = 0, k = c; i < numItems; i++, k += 4) col[i] = boxes[k];
+                for (let i = 0, k = c; i < numItems; i++, k += 4) boxes[k] = col[indices[i]];
             }
         }
 
@@ -528,29 +540,66 @@ function upperBound(value, arr) {
     return arr[i];
 }
 
-/** @type {Uint32Array | undefined} */
-let radixCounts; // counts for digits of 11, 11 and 10 bits, allocated on first use and shared by all later sorts
-
 /**
- * Sort item ids by Hilbert value with three LSD radix passes, then reorder boxes to match.
- * @param {Uint32Array} values Hilbert values, followed by scratch space of the same size
- * @param {TypedArray} boxes
+ * Four 8-bit radix passes keep histogram setup cheap for small inputs.
+ * @param {Uint32Array} values
  * @param {Uint16Array | Uint32Array} indices
  * @param {number} n
- * @param {TypedArrayConstructor} ArrayType
+ * @param {Uint32Array} counts
  */
-function radixSort(values, boxes, indices, n, ArrayType) {
-    if (!radixCounts) radixCounts = new Uint32Array(5120);
-    const counts = radixCounts.fill(0);
-    const ids = values.subarray(n);
+function radixSort4(values, indices, n, counts) {
+    counts.fill(0);
+    for (let i = 0; i < n; i++) {
+        const k = values[i];
+        counts[k & 255]++;
+        counts[256 + ((k >>> 8) & 255)]++;
+        counts[512 + ((k >>> 16) & 255)]++;
+        counts[768 + (k >>> 24)]++;
+    }
+    // Passes 1 and 3 write ids starting at values[n].
+    for (let i = 0, a = n, b = 0, c = n, d = 0; i < 256; i++) {
+        const x = counts[i], y = counts[256 + i], z = counts[512 + i], w = counts[768 + i];
+        counts[i] = a;
+        counts[256 + i] = b;
+        counts[512 + i] = c;
+        counts[768 + i] = d;
+        a += x;
+        b += y;
+        c += z;
+        d += w;
+    }
+    for (let i = 0; i < n; i++) values[counts[values[i] & 255]++] = i;
+    for (let i = 0; i < n; i++) {
+        const id = values[n + i];
+        indices[counts[256 + ((values[id] >>> 8) & 255)]++] = id;
+    }
+    for (let i = 0; i < n; i++) {
+        const id = indices[i];
+        values[counts[512 + ((values[id] >>> 16) & 255)]++] = id;
+    }
+    for (let i = 0; i < n; i++) {
+        const id = values[n + i];
+        indices[counts[768 + (values[id] >>> 24)]++] = id;
+    }
+}
 
+/**
+ * Three radix passes of 11, 11 and 10 bits save a pass over large inputs.
+ * @param {Uint32Array} values
+ * @param {Uint16Array | Uint32Array} indices
+ * @param {number} n
+ * @param {Uint32Array} counts
+ */
+function radixSort3(values, indices, n, counts) {
+    counts.fill(0);
     for (let i = 0; i < n; i++) {
         const k = values[i];
         counts[k & 2047]++;
         counts[2048 + ((k >> 11) & 2047)]++;
         counts[4096 + (k >>> 22)]++;
     }
-    for (let i = 0, lo = 0, mid = 0, hi = 0; i < 2048; i++) {
+    // Pass 2 writes ids starting at values[n].
+    for (let i = 0, lo = 0, mid = n, hi = 0; i < 2048; i++) {
         const c = counts[i];
         counts[i] = lo;
         lo += c;
@@ -566,90 +615,12 @@ function radixSort(values, boxes, indices, n, ArrayType) {
     for (let i = 0; i < n; i++) indices[counts[values[i] & 2047]++] = i;
     for (let i = 0; i < n; i++) {
         const id = indices[i];
-        ids[counts[2048 + ((values[id] >> 11) & 2047)]++] = id;
+        values[counts[2048 + ((values[id] >> 11) & 2047)]++] = id;
     }
     for (let i = 0; i < n; i++) {
-        const id = ids[i];
+        const id = values[n + i];
         indices[counts[4096 + (values[id] >>> 22)]++] = id;
     }
-
-    const col = new ArrayType(/** @type {ArrayBuffer} */ (values.buffer), 0, n);
-    for (let c = 0; c < 4; c++) {
-        for (let i = 0, k = c; i < n; i++, k += 4) col[i] = boxes[k];
-        for (let i = 0, k = c; i < n; i++, k += 4) boxes[k] = col[indices[i]];
-    }
-}
-
-/**
- * Custom quicksort that partially sorts bbox data alongside the hilbert values.
- * @param {Uint32Array} values
- * @param {TypedArray} boxes
- * @param {Uint16Array | Uint32Array} indices
- * @param {number} left
- * @param {number} right
- * @param {number} nodeSize
- */
-function sort(values, boxes, indices, left, right, nodeSize) {
-    const stack = [left, right];
-
-    while (stack.length) {
-        const r = stack.pop() || 0;
-        const l = stack.pop() || 0;
-
-        if (r - l <= nodeSize && Math.floor(l / nodeSize) >= Math.floor(r / nodeSize)) continue;
-
-        const a = values[l];
-        const b = values[(l + r) >> 1];
-        const c = values[r];
-        const pivot = ((a > b) !== (a > c)) ? a :
-            ((b < a) !== (b < c)) ? b : c;
-
-        let i = l - 1;
-        let j = r + 1;
-
-        while (true) {
-            do i++; while (values[i] < pivot);
-            do j--; while (values[j] > pivot);
-            if (i >= j) break;
-            swap(values, boxes, indices, i, j);
-        }
-
-        stack.push(l, j, j + 1, r);
-    }
-}
-
-/**
- * Swap two values and two corresponding boxes.
- * @param {Uint32Array} values
- * @param {TypedArray} boxes
- * @param {Uint16Array | Uint32Array} indices
- * @param {number} i
- * @param {number} j
- */
-function swap(values, boxes, indices, i, j) {
-    const temp = values[i];
-    values[i] = values[j];
-    values[j] = temp;
-
-    const k = 4 * i;
-    const m = 4 * j;
-
-    const a = boxes[k];
-    const b = boxes[k + 1];
-    const c = boxes[k + 2];
-    const d = boxes[k + 3];
-    boxes[k] = boxes[m];
-    boxes[k + 1] = boxes[m + 1];
-    boxes[k + 2] = boxes[m + 2];
-    boxes[k + 3] = boxes[m + 3];
-    boxes[m] = a;
-    boxes[m + 1] = b;
-    boxes[m + 2] = c;
-    boxes[m + 3] = d;
-
-    const e = indices[i];
-    indices[i] = indices[j];
-    indices[j] = e;
 }
 
 // Process four Hilbert curve levels at a time. Each table entry maps the current

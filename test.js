@@ -384,7 +384,7 @@ test('sorting preserves item coordinates and query results across array types an
     };
 
     for (const ArrayType of [Float64Array, Float32Array, Int32Array, Uint16Array, Uint8Array]) {
-        for (const [n, nodeSize] of [[8191, 16], [8192, 16], [16385, 7], [17000, 64]]) {
+        for (const [n, nodeSize] of [[17, 16], [2047, 7], [2048, 16], [8191, 16], [8192, 16], [16385, 7], [17000, 64]]) {
             const index = new Flatbush(n, nodeSize, ArrayType);
             const coords = new ArrayType(n * 4);
             for (let i = 0; i < n; i++) {
@@ -487,14 +487,16 @@ test('neighbors returns nothing for a NaN query point', () => {
     assert.deepEqual(index.neighbors(50, NaN, 1), []);
 });
 
-test('sorting handles heavily duplicated Hilbert values with both sort algorithms', () => {
-    for (const n of [999, 30000]) {
+test('both radix sorts preserve insertion order for identical Hilbert values', () => {
+    for (const n of [2047, 2048, 999, 30000]) {
         const index = new Flatbush(n);
         for (let i = 0; i < n; i++) index.add(i % 3, 0);
         index.finish();
         const ids = index.search(1, 0, 1, 0).sort(compare);
         assert.equal(ids.length, Math.floor((n + 1) / 3));
         assert.ok(ids.every(i => i % 3 === 1));
+        const sorted = [...index._indices.subarray(0, n)];
+        assert.deepEqual(sorted.filter(i => i % 3 === 1), ids);
     }
 });
 
