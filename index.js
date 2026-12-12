@@ -13,6 +13,8 @@ let smallCounts;
 
 const EMPTY_IDS = new Uint32Array(0);
 const EMPTY_DISTS = new Float64Array(0);
+/** @type {Set<Flatbush>} */
+const activeNeighborQueries = new Set();
 
 export default class Flatbush {
 
@@ -369,70 +371,28 @@ export default class Flatbush {
      * @returns {number[]} An array of indices of items found.
      */
     neighbors(x, y, maxResults = Infinity, maxDistance = Infinity, filterFn) {
-        if (this._pos !== this._boxes.length) {
-            throw new Error('Data not yet indexed - call index.finish().');
-        }
-        if (maxResults === 0 || isNaN(x) || isNaN(y)) return [];
-        const {_boxes: boxes, _levelBounds: levelBounds, _indices: indices, nodeSize} = this;
-        const numItems4 = this.numItems * 4;
-        const nodeSize4 = nodeSize * 4;
-        const results = [];
-        const maxDistSquared = maxDistance * maxDistance;
-
-        // For a single nearest neighbor, keep the best leaf outside the queue and use its
-        // distance to prune the search. Only tree nodes need to go through the heap.
-        const trackNearest = maxResults === 1;
-        let bound = maxDistSquared;
-        let nearest = -1;
-
-        // Node offsets are multiples of four, so only leaf ids need encoding (low bit set).
-        this._heapSize = 0;
-        this._push(boxes.length - 4, 0);
-
-        while (this._heapSize) {
-            // No queued subtree can improve on the best leaf already found.
-            if (trackNearest && nearest !== -1 && this._heapDists[0] >= bound) break;
-            const top = this._heapIds[0];
-            this._pop();
-
-            // if the closest queued entry is a leaf, it's the next result in distance order
-            if (top & 1) {
-                results.push(top >>> 1);
-                if (results.length === maxResults) break;
-                continue;
-            }
-
-            const isLeafLevel = top < numItems4;
-            const end = Math.min(top + nodeSize4, upperBound(top, levelBounds));
-
-            for (let pos = top; pos < end; pos += 4) {
-                const minX = boxes[pos];
-                const minY = boxes[pos + 1];
-                const maxX = boxes[pos + 2];
-                const maxY = boxes[pos + 3];
-                const dx = Math.max(0, minX - x, x - maxX);
-                const dy = Math.max(0, minY - y, y - maxY);
-                const dist = dx * dx + dy * dy;
-                if (dist > bound) continue;
-
-                const childIndex = indices[pos >> 2] | 0;
-                if (isLeafLevel) {
-                    if (filterFn === undefined || filterFn(childIndex)) {
-                        if (trackNearest) {
-                            nearest = childIndex;
-                            bound = dist;
-                        } else {
-                            this._push((childIndex << 1) | 1, dist); // leaf item (odd id)
-                        }
-                    }
-                } else {
-                    this._push(childIndex, dist); // node (even id)
-                }
+        if (activeNeighborQueries.size !== 0 && activeNeighborQueries.has(this)) {
+            // A filter can query the same index; don't overwrite its outer query's heap.
+            const {_heapIds: ids, _heapDists: dists, _heapSize: size} = this;
+            this._heapIds = EMPTY_IDS;
+            this._heapDists = EMPTY_DISTS;
+            this._heapSize = 0;
+            try {
+                return queryNeighbors(this, x, y, maxResults, maxDistance, filterFn);
+            } finally {
+                this._heapIds = ids;
+                this._heapDists = dists;
+                this._heapSize = size;
             }
         }
+        if (filterFn === undefined) return queryNeighbors(this, x, y, maxResults, maxDistance, filterFn);
 
-        if (nearest !== -1) results.push(nearest);
-        return results;
+        activeNeighborQueries.add(this);
+        try {
+            return queryNeighbors(this, x, y, maxResults, maxDistance, filterFn);
+        } finally {
+            activeNeighborQueries.delete(this);
+        }
     }
 
     /** @param {number} id @param {number} dist */
@@ -478,6 +438,81 @@ export default class Flatbush {
         ids[pos] = id;
         dists[pos] = dist;
     }
+}
+
+/**
+ * @param {Flatbush} index
+ * @param {number} x
+ * @param {number} y
+ * @param {number} maxResults
+ * @param {number} maxDistance
+ * @param {((index: number) => unknown) | undefined} filterFn
+ */
+function queryNeighbors(index, x, y, maxResults, maxDistance, filterFn) {
+    if (index._pos !== index._boxes.length) {
+        throw new Error('Data not yet indexed - call index.finish().');
+    }
+    if (maxResults === 0 || isNaN(x) || isNaN(y)) return [];
+    const {_boxes: boxes, _levelBounds: levelBounds, _indices: indices, nodeSize} = index;
+    const numItems4 = index.numItems * 4;
+    const nodeSize4 = nodeSize * 4;
+    const results = [];
+    const maxDistSquared = maxDistance * maxDistance;
+
+    // For a single nearest neighbor, keep the best leaf outside the queue and use its
+    // distance to prune the search. Only tree nodes need to go through the heap.
+    const trackNearest = maxResults === 1;
+    let bound = maxDistSquared;
+    let nearest = -1;
+
+    // Node offsets are multiples of four, so only leaf ids need encoding (low bit set).
+    index._heapSize = 0;
+    index._push(boxes.length - 4, 0);
+
+    while (index._heapSize) {
+        // No queued subtree can improve on the best leaf already found.
+        if (trackNearest && nearest !== -1 && index._heapDists[0] >= bound) break;
+        const top = index._heapIds[0];
+        index._pop();
+
+        // if the closest queued entry is a leaf, it's the next result in distance order
+        if (top & 1) {
+            results.push(top >>> 1);
+            if (results.length === maxResults) break;
+            continue;
+        }
+
+        const isLeafLevel = top < numItems4;
+        const end = Math.min(top + nodeSize4, upperBound(top, levelBounds));
+
+        for (let pos = top; pos < end; pos += 4) {
+            const minX = boxes[pos];
+            const minY = boxes[pos + 1];
+            const maxX = boxes[pos + 2];
+            const maxY = boxes[pos + 3];
+            const dx = Math.max(0, minX - x, x - maxX);
+            const dy = Math.max(0, minY - y, y - maxY);
+            const dist = dx * dx + dy * dy;
+            if (dist > bound) continue;
+
+            const childIndex = indices[pos >> 2] | 0;
+            if (isLeafLevel) {
+                if (filterFn === undefined || filterFn(childIndex)) {
+                    if (trackNearest) {
+                        nearest = childIndex;
+                        bound = dist;
+                    } else {
+                        index._push((childIndex << 1) | 1, dist); // leaf item (odd id)
+                    }
+                }
+            } else {
+                index._push(childIndex, dist); // node (even id)
+            }
+        }
+    }
+
+    if (nearest !== -1) results.push(nearest);
+    return results;
 }
 
 /** @param {Flatbush} index */

@@ -285,6 +285,26 @@ test('zero nearest-neighbor limit skips traversal and filtering', () => {
     assert.deepEqual(index.neighbors(0, 0, 0, Infinity, () => assert.fail('filter must not run')), []);
 });
 
+test('neighbors keeps an outer query intact when its filter queries the same index', () => {
+    const index = new Flatbush(12, 2);
+    for (let i = 0; i < 12; i++) index.add(i, 0);
+    index.finish();
+
+    let nested = false;
+    const results = index.neighbors(0, 0, 5, Infinity, () => {
+        if (!nested) {
+            nested = true;
+            assert.deepEqual(index.neighbors(11, 0, 1), [11]);
+            const error = new Error('nested filter error');
+            assert.throws(() => index.neighbors(11, 0, 1, Infinity, () => {
+                throw error;
+            }), exception => exception === error);
+        }
+        return true;
+    });
+    assert.deepEqual(results, [0, 1, 2, 3, 4]);
+});
+
 test('performs a k-nearest-neighbors query with all items', () => {
     const index = createIndex();
     const ids = index.neighbors(50, 50);
