@@ -11,8 +11,56 @@ let radixScratch;
 /** @type {Uint32Array | undefined} */
 let smallCounts;
 
-const EMPTY_IDS = new Uint32Array(0);
-const EMPTY_DISTS = new Float64Array(0);
+// Binary min-heap of node and item ids by squared distance.
+class Heap {
+    constructor() {
+        this.ids = new Uint32Array(64);
+        this.dists = new Float64Array(64);
+        this.size = 0;
+    }
+
+    /** @param {number} id @param {number} dist */
+    push(id, dist) {
+        let pos = this.size++;
+        if (pos === this.ids.length) {
+            const capacity = pos * 2;
+            const ids = new Uint32Array(capacity), dists = new Float64Array(capacity);
+            ids.set(this.ids);
+            dists.set(this.dists);
+            this.ids = ids;
+            this.dists = dists;
+        }
+        const ids = this.ids, dists = this.dists;
+        while (pos > 0) {
+            const parent = (pos - 1) >> 1;
+            const d = dists[parent];
+            if (dist >= d) break;
+            ids[pos] = ids[parent];
+            dists[pos] = d;
+            pos = parent;
+        }
+        ids[pos] = id;
+        dists[pos] = dist;
+    }
+
+    pop() {
+        const ids = this.ids, dists = this.dists, last = --this.size;
+        if (last === 0) return;
+        const id = ids[last], dist = dists[last], half = last >> 1;
+        let pos = 0;
+        while (pos < half) {
+            const left = (pos << 1) + 1;
+            // With no right child, dists[left + 1] is dist itself, so picking it stops the sift.
+            const child = left + +(dists[left + 1] < dists[left]);
+            if (dists[child] >= dist) break;
+            ids[pos] = ids[child];
+            dists[pos] = dists[child];
+            pos = child;
+        }
+        ids[pos] = id;
+        dists[pos] = dist;
+    }
+}
 
 export default class Flatbush {
 
@@ -108,10 +156,8 @@ export default class Flatbush {
             new Uint32Array(this.data, 4, 1)[0] = this.numItems;
         }
 
-        // neighbors: a binary min-heap of node and item ids by squared distance, grown on demand and kept between calls
-        this._heapIds = EMPTY_IDS;
-        this._heapDists = EMPTY_DISTS;
-        this._heapSize = 0;
+        /** @type {Heap | null} */
+        this._heap = null;
     }
 
     /**
@@ -385,15 +431,19 @@ export default class Flatbush {
         let bound = maxDistSquared;
         let nearest = -1;
 
-        // Node offsets are multiples of four, so only leaf ids need encoding (low bit set).
-        this._heapSize = 0;
-        this._push(boxes.length - 4, 0);
+        // Clear the cache so nested neighbors() calls get their own heap.
+        const heap = this._heap || new Heap();
+        this._heap = null;
+        heap.size = 0;
 
-        while (this._heapSize) {
+        // Node offsets are multiples of four, so only leaf ids need encoding (low bit set).
+        heap.push(boxes.length - 4, 0);
+
+        while (heap.size) {
             // No queued subtree can improve on the best leaf already found.
-            if (trackNearest && nearest !== -1 && this._heapDists[0] >= bound) break;
-            const top = this._heapIds[0];
-            this._pop();
+            if (trackNearest && nearest !== -1 && heap.dists[0] >= bound) break;
+            const top = heap.ids[0];
+            heap.pop();
 
             // if the closest queued entry is a leaf, it's the next result in distance order
             if (top & 1) {
@@ -422,61 +472,18 @@ export default class Flatbush {
                             nearest = childIndex;
                             bound = dist;
                         } else {
-                            this._push((childIndex << 1) | 1, dist); // leaf item (odd id)
+                            heap.push((childIndex << 1) | 1, dist); // leaf item (odd id)
                         }
                     }
                 } else {
-                    this._push(childIndex, dist); // node (even id)
+                    heap.push(childIndex, dist); // node (even id)
                 }
             }
         }
 
         if (nearest !== -1) results.push(nearest);
+        this._heap = heap;
         return results;
-    }
-
-    /** @param {number} id @param {number} dist */
-    _push(id, dist) {
-        let pos = this._heapSize++;
-        if (pos === this._heapIds.length) {
-            const capacity = pos * 2 || 64;
-            const ids = new Uint32Array(capacity), dists = new Float64Array(capacity);
-            if (pos) {
-                ids.set(this._heapIds);
-                dists.set(this._heapDists);
-            }
-            this._heapIds = ids;
-            this._heapDists = dists;
-        }
-        const ids = this._heapIds, dists = this._heapDists;
-        while (pos > 0) {
-            const parent = (pos - 1) >> 1;
-            const d = dists[parent];
-            if (dist >= d) break;
-            ids[pos] = ids[parent];
-            dists[pos] = d;
-            pos = parent;
-        }
-        ids[pos] = id;
-        dists[pos] = dist;
-    }
-
-    _pop() {
-        const ids = this._heapIds, dists = this._heapDists, last = --this._heapSize;
-        if (last === 0) return;
-        const id = ids[last], dist = dists[last], half = last >> 1;
-        let pos = 0;
-        while (pos < half) {
-            const left = (pos << 1) + 1;
-            // With no right child, dists[left + 1] is dist itself, so picking it stops the sift.
-            const child = left + +(dists[left + 1] < dists[left]);
-            if (dists[child] >= dist) break;
-            ids[pos] = ids[child];
-            dists[pos] = dists[child];
-            pos = child;
-        }
-        ids[pos] = id;
-        dists[pos] = dist;
     }
 }
 

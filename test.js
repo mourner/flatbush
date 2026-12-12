@@ -266,6 +266,15 @@ test('k-nearest-neighbors query accepts filterFn', () => {
     assert.deepEqual(ids.sort(compare), [6, 16, 18, 24, 54, 80].sort(compare));
 });
 
+test('neighbors can query the same index inside a filter', () => {
+    const index = new Flatbush(3);
+    for (let i = 0; i < 3; i++) index.add(i, 0);
+    index.finish();
+
+    const ids = index.neighbors(2, 0, 3, Infinity, i => index.neighbors(i, 0, 1)[0] === i);
+    assert.deepEqual(ids, [2, 1, 0]);
+});
+
 test('neighbors starts clean after a filter throws', () => {
     const index = new Flatbush(2);
     index.add(0, 0);
