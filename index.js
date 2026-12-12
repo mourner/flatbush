@@ -420,15 +420,13 @@ export default class Flatbush {
         }
         if (maxResults === 0 || isNaN(x) || isNaN(y)) return [];
         const {_boxes: boxes, _levelBounds: levelBounds, _indices: indices, nodeSize} = this;
-        const numItems4 = this.numItems * 4;
         const nodeSize4 = nodeSize * 4;
         const results = [];
-        const maxDistSquared = maxDistance * maxDistance;
 
         // For a single nearest neighbor, keep the best leaf outside the queue and use its
         // distance to prune the search. Only tree nodes need to go through the heap.
         const trackNearest = maxResults === 1;
-        let bound = maxDistSquared;
+        let bound = maxDistance * maxDistance;
         let nearest = -1;
 
         // Clear the cache so nested neighbors() calls get their own heap.
@@ -452,8 +450,9 @@ export default class Flatbush {
                 continue;
             }
 
-            const isLeafLevel = top < numItems4;
-            const end = Math.min(top + nodeSize4, upperBound(top, levelBounds));
+            let level = 0;
+            while (top >= levelBounds[level]) level++;
+            const end = Math.min(top + nodeSize4, levelBounds[level]);
 
             for (let pos = top; pos < end; pos += 4) {
                 const minX = boxes[pos];
@@ -466,7 +465,7 @@ export default class Flatbush {
                 if (dist > bound) continue;
 
                 const childIndex = indices[pos >> 2] | 0;
-                if (isLeafLevel) {
+                if (level === 0) {
                     if (filterFn === undefined || filterFn(childIndex)) {
                         if (trackNearest) {
                             nearest = childIndex;
@@ -501,25 +500,6 @@ function readRoot(index) {
     index.minY = minY;
     index.maxX = maxX;
     index.maxY = maxY;
-}
-
-/**
- * Binary search for the first value in the array bigger than the given.
- * @param {number} value
- * @param {number[]} arr
- */
-function upperBound(value, arr) {
-    let i = 0;
-    let j = arr.length - 1;
-    while (i < j) {
-        const m = (i + j) >> 1;
-        if (arr[m] > value) {
-            j = m;
-        } else {
-            i = m + 1;
-        }
-    }
-    return arr[i];
 }
 
 /**
@@ -577,7 +557,7 @@ function radixSort3(values, indices, n, counts) {
     for (let i = 0; i < n; i++) {
         const k = values[i];
         counts[k & 2047]++;
-        counts[2048 + ((k >> 11) & 2047)]++;
+        counts[2048 + ((k >>> 11) & 2047)]++;
         counts[4096 + (k >>> 22)]++;
     }
     // Pass 2 writes ids starting at values[n].
@@ -597,7 +577,7 @@ function radixSort3(values, indices, n, counts) {
     for (let i = 0; i < n; i++) indices[counts[values[i] & 2047]++] = i;
     for (let i = 0; i < n; i++) {
         const id = indices[i];
-        values[counts[2048 + ((values[id] >> 11) & 2047)]++] = id;
+        values[counts[2048 + ((values[id] >>> 11) & 2047)]++] = id;
     }
     for (let i = 0; i < n; i++) {
         const id = values[n + i];
