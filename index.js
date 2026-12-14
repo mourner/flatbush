@@ -307,6 +307,12 @@ export default class Flatbush {
             const level = /** @type {number} */ (q.pop());
             const nodeIndex = /** @type {number} */ (q.pop());
             if (nodeIndex & 1) {
+                // A query containing the root returns every leaf in packed order.
+                if (level === levelBounds.length - 2 && filterFn === undefined) {
+                    const ids = new Array(this.numItems);
+                    for (let i = 0; i < ids.length; i++) ids[i] = indices[i] | 0;
+                    return ids;
+                }
                 this._collectContained(nodeIndex - 1, level, results, filterFn);
                 continue;
             }

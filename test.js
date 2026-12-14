@@ -140,6 +140,19 @@ test('collects a fully contained tree with a partial last node', () => {
     assert.deepEqual(ids.sort(compare), Array.from({length: 65}, (_, i) => i));
 });
 
+test('whole-index searches preserve packed order and return independent arrays', () => {
+    const index = new Flatbush(65, 4);
+    for (let i = 0; i < 65; i++) index.add((i * 17) % 65, i);
+    index.finish();
+
+    const restored = Flatbush.from(index.data);
+    const expected = restored.search(0, 0, 64, 64, () => true);
+    const ids = restored.search(0, 0, 64, 64);
+    assert.deepEqual(ids, expected);
+    ids.reverse();
+    assert.deepEqual(restored.search(-1, -1, 65, 65), expected);
+});
+
 test('checks for collisions with an early exit', () => {
     for (const nodeSize of [2, 16]) {
         const index = createSmallIndex(100, nodeSize);
