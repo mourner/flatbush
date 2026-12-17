@@ -242,10 +242,60 @@ test('throws an error if searching before indexing', () => {
     });
 });
 
-test('does not freeze on numItems = 0', {timeout: 100}, () => {
-    assert.throws(() => {
-        new Flatbush(0); // eslint-disable-line
-    });
+function assertEmpty(index) {
+    assert.equal(index.numItems, 0);
+    assert.deepEqual([index.minX, index.minY, index.maxX, index.maxY], [Infinity, Infinity, -Infinity, -Infinity]);
+    assert.deepEqual(index.search(-Infinity, -Infinity, Infinity, Infinity), []);
+    assert.deepEqual(index.search(0, 0, 0, 0, () => true), []);
+    assert.equal(index.collides(-Infinity, -Infinity, Infinity, Infinity), false);
+    assert.equal(index.collides(0, 0, 0, 0, () => true), false);
+    assert.deepEqual(index.neighbors(0, 0), []);
+    assert.deepEqual(index.neighbors(0, 0, 1), []);
+    assert.deepEqual(index.neighbors(0, 0, 5, 10), []);
+    assert.deepEqual(index.neighbors(0, 0, Infinity, Infinity, () => true), []);
+}
+
+test('indexes and queries an empty index', {timeout: 1000}, () => {
+    for (const ArrayType of [Int8Array, Uint8Array, Uint8ClampedArray, Int16Array, Uint16Array,
+        Int32Array, Uint32Array, Float32Array, Float64Array]) {
+        for (const nodeSize of [2, 16]) {
+            const index = new Flatbush(0, nodeSize, ArrayType);
+            assert.throws(() => index.search(0, 0, 1, 1), {message: 'Data not yet indexed - call index.finish().'});
+            index.finish();
+            assertEmpty(index);
+            assert.throws(() => index.finish());
+
+            const restored = Flatbush.from(index.data);
+            assert.equal(restored.ArrayType, ArrayType);
+            assert.equal(restored.nodeSize, nodeSize);
+            assert.deepEqual(restored._levelBounds, [0, 4]);
+            assertEmpty(restored);
+        }
+    }
+    assertEmpty(Flatbush.from(createEmptyIndex(SharedArrayBuffer).data));
+    assert.equal(createEmptyIndex()._boxes.length, 4);
+});
+
+function createEmptyIndex(ArrayBufferType = ArrayBuffer) {
+    const index = new Flatbush(0, 16, Float64Array, ArrayBufferType);
+    index.finish();
+    return index;
+}
+
+test('trims an index with no added items', () => {
+    for (const numItems of [1, 16, 100]) {
+        const index = new Flatbush(numItems);
+        index.trim();
+        index.finish();
+        assertEmpty(index);
+        assert.deepEqual(new Uint8Array(index.data), new Uint8Array(createEmptyIndex().data));
+    }
+});
+
+test('throws when adding items to an empty index', () => {
+    const index = new Flatbush(0);
+    index.add(0, 0);
+    assert.throws(() => index.finish(), {message: 'Added 1 items when expected 0.'});
 });
 
 test('performs a k-nearest-neighbors query', () => {
@@ -550,5 +600,9 @@ test('coerces numeric strings and fractional node sizes', () => {
 test('rejects invalid numItems and ArrayType', () => {
     assert.throws(() => new Flatbush(2.5), {message: 'Unexpected numItems value: 2.5.'});
     assert.throws(() => new Flatbush('foo'), {message: 'Unexpected numItems value: foo.'});
+    assert.throws(() => new Flatbush(), {message: 'Missing required argument: numItems.'});
+    for (const numItems of [-1, NaN, 1.5, Infinity]) {
+        assert.throws(() => new Flatbush(numItems), {message: `Unexpected numItems value: ${numItems}.`});
+    }
     assert.throws(() => new Flatbush(10, 16, Array), {message: 'Unexpected typed array class: Array.'});
 });

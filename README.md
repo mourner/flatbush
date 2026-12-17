@@ -65,7 +65,8 @@ Alternatively, there's a browser bundle with a `Flatbush` global variable:
 
 #### `new Flatbush(numItems[, nodeSize, ArrayType, ArrayBufferType])`
 
-Creates a Flatbush index that will hold a given number of items (`numItems`). Additionally accepts:
+Creates a Flatbush index that will hold a given number of items (`numItems`).
+It can be `0`, in which case all queries return empty results. Additionally accepts:
 
 - `nodeSize`: size of the tree node (`16` by default). Affects query performance, with the best value depending on the data and query patterns, so experiment for your use case. It has little effect on indexing speed.
 - `ArrayType`: the array type used for coordinates storage (`Float64Array` by default);
@@ -81,7 +82,7 @@ If not provided, `maxX` and `maxY` default to `minX` and `minY` (essentially add
 #### `index.trim()`
 
 Shrinks the index to the number of rectangles actually added, if fewer than `numItems`.
-Useful when you only know an upper bound on the number of items upfront.
+Useful when you only know an upper bound on the number of items upfront, including when no items qualify.
 Allocates a new, smaller buffer and copies the data over, so prefer an exact `numItems` when possible.
 Must be called before `index.finish()`.
 
@@ -148,6 +149,7 @@ If the index starts inside a larger buffer, pass its offset in bytes as `byteOff
 
 - `data`: array buffer that holds the index.
 - `minX`, `minY`, `maxX`, `maxY`: bounding box of the stored coordinates after `finish()`, including any rounding by `ArrayType`.
+An empty index has `Infinity`, `Infinity`, `-Infinity`, `-Infinity`.
 - `numItems`: number of stored items.
 - `nodeSize`: maximum number of children per tree node.
 - `ArrayType`: array type used for internal coordinates storage.

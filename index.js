@@ -108,7 +108,7 @@ export default class Flatbush {
      */
     constructor(numItems, nodeSize = 16, ArrayType = Float64Array, ArrayBufferType = ArrayBuffer, data, byteOffset = 0) {
         if (numItems === undefined) throw new Error('Missing required argument: numItems.');
-        if (!Number.isInteger(+numItems) || numItems <= 0) throw new Error(`Unexpected numItems value: ${numItems}.`);
+        if (!Number.isInteger(+numItems) || numItems < 0) throw new Error(`Unexpected numItems value: ${numItems}.`);
 
         const arrayTypeIndex = ARRAY_TYPES.indexOf(ArrayType);
         if (arrayTypeIndex < 0) throw new Error(`Unexpected typed array class: ${ArrayType == null ? undefined : ArrayType.name}.`);
@@ -123,7 +123,8 @@ export default class Flatbush {
         let numNodes = n;
         this._levelBounds = [n * 4];
         do {
-            n = Math.ceil(n / this.nodeSize);
+            // an empty index still gets a root node above its empty leaf level
+            n = Math.ceil(n / this.nodeSize) || 1;
             numNodes += n;
             this._levelBounds.push(numNodes * 4);
         } while (n !== 1);
@@ -298,6 +299,7 @@ export default class Flatbush {
         if (this._pos !== this._boxes.length) {
             throw new Error('Data not yet indexed - call index.finish().');
         }
+        if (this.numItems === 0) return [];
         const {_boxes: boxes, _levelBounds: levelBounds, _indices: indices, nodeSize} = this;
 
         const q = [boxes.length - 4, levelBounds.length - 1]; // stack of (node offset, level) pairs
@@ -378,6 +380,7 @@ export default class Flatbush {
         if (this._pos !== this._boxes.length) {
             throw new Error('Data not yet indexed - call index.finish().');
         }
+        if (this.numItems === 0) return false;
         const {_boxes: boxes, _levelBounds: levelBounds, _indices: indices, nodeSize} = this;
         const q = [boxes.length - 4, levelBounds.length - 1]; // stack of (node offset, level) pairs
 
@@ -418,7 +421,7 @@ export default class Flatbush {
         if (this._pos !== this._boxes.length) {
             throw new Error('Data not yet indexed - call index.finish().');
         }
-        if (maxResults === 0 || isNaN(x) || isNaN(y)) return [];
+        if (maxResults === 0 || this.numItems === 0 || isNaN(x) || isNaN(y)) return [];
         const {_boxes: boxes, _levelBounds: levelBounds, _indices: indices, nodeSize} = this;
         const nodeSize4 = nodeSize * 4;
         const results = [];
@@ -489,6 +492,11 @@ export default class Flatbush {
 /** @param {Flatbush} index */
 function readRoot(index) {
     const boxes = index._boxes;
+    if (index.numItems === 0) {
+        // The root of an empty index stays zero-filled and is never read; keep the constructor's bounds.
+        index._pos = boxes.length;
+        return;
+    }
     const pos = boxes.length - 4;
     const minX = boxes[pos], minY = boxes[pos + 1], maxX = boxes[pos + 2], maxY = boxes[pos + 3];
     // Math.min/max propagate NaN from any item to the root.
