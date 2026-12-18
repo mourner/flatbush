@@ -412,7 +412,7 @@ export default class Flatbush {
      * Search items in order of distance from the given point.
      * @param {number} x
      * @param {number} y
-     * @param {number} [maxResults=Infinity]
+     * @param {number} [maxResults=Infinity] Rounded down to a whole number of items.
      * @param {number} [maxDistance=Infinity]
      * @param {(index: number) => unknown} [filterFn] An optional function for filtering the results.
      * @returns {number[]} An array of indices of items found.
@@ -421,7 +421,8 @@ export default class Flatbush {
         if (this._pos !== this._boxes.length) {
             throw new Error('Data not yet indexed - call index.finish().');
         }
-        if (maxResults === 0 || this.numItems === 0 || isNaN(x) || isNaN(y)) return [];
+        maxResults = Math.floor(maxResults);
+        if (!(maxResults > 0) || this.numItems === 0 || isNaN(x) || isNaN(y)) return [];
         const {_boxes: boxes, _levelBounds: levelBounds, _indices: indices, nodeSize} = this;
         const nodeSize4 = nodeSize * 4;
         const results = [];
