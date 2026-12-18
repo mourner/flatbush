@@ -344,6 +344,14 @@ test('zero nearest-neighbor limit skips traversal and filtering', () => {
     assert.deepEqual(index.neighbors(0, 0, 0, Infinity, () => assert.fail('filter must not run')), []);
 });
 
+test('fractional limits return at most the requested number of neighbors', () => {
+    const index = createIndex();
+    assert.deepEqual(index.neighbors(50, 50, 2.5), index.neighbors(50, 50, 2));
+    for (const limit of [-1, 0.5, NaN]) {
+        assert.deepEqual(index.neighbors(50, 50, limit, Infinity, () => assert.fail('filter must not run')), []);
+    }
+});
+
 test('performs a k-nearest-neighbors query with all items', () => {
     const index = createIndex();
     const ids = index.neighbors(50, 50);
