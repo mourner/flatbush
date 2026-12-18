@@ -606,3 +606,16 @@ test('rejects invalid numItems and ArrayType', () => {
     }
     assert.throws(() => new Flatbush(10, 16, Array), {message: 'Unexpected typed array class: Array.'});
 });
+
+test('neighbors rejects invalid distance limits but allows exact matches at zero', () => {
+    const index = new Flatbush(2);
+    index.add(0, 0);
+    index.add(1, 0);
+    index.finish();
+
+    for (const limit of [1, Infinity]) {
+        assert.deepEqual(index.neighbors(0, 0, limit, -1), []);
+        assert.deepEqual(index.neighbors(0, 0, limit, NaN), []);
+        assert.deepEqual(index.neighbors(0, 0, limit, 0), [0]);
+    }
+});

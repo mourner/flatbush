@@ -429,6 +429,7 @@ export default class Flatbush {
         // For a single nearest neighbor, keep the best leaf outside the queue and use its
         // distance to prune the search. Only tree nodes need to go through the heap.
         const trackNearest = maxResults === 1;
+        if (!(maxDistance >= 0)) return [];
         let bound = maxDistance * maxDistance;
         let nearest = -1;
 
