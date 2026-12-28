@@ -570,6 +570,25 @@ test('neighbors returns nothing for a NaN query point', () => {
     assert.deepEqual(index.neighbors(50, NaN, 1), []);
 });
 
+test('neighbors returns nothing for invalid result or distance limits', () => {
+    const index = new Flatbush(3);
+    index.add(0, 0);
+    index.add(3, 4);
+    index.add(10, 0);
+    index.finish();
+
+    for (const maxResults of [-1, NaN]) {
+        assert.deepEqual(index.neighbors(0, 0, maxResults), []);
+    }
+    for (const maxDistance of [-5, NaN]) {
+        assert.deepEqual(index.neighbors(0, 0, Infinity, maxDistance), []);
+        assert.deepEqual(index.neighbors(0, 0, 1, maxDistance), []);
+    }
+    // A fractional limit is truncated, like other count arguments.
+    assert.deepEqual(index.neighbors(0, 0, 1.5), [0]);
+    assert.deepEqual(index.neighbors(0, 0, 0.5), []);
+});
+
 test('both radix sorts preserve insertion order for identical Hilbert values', () => {
     for (const n of [2047, 2048, 999, 30000]) {
         const index = new Flatbush(n);
