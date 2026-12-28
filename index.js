@@ -421,14 +421,17 @@ export default class Flatbush {
         if (this._pos !== this._boxes.length) {
             throw new Error('Data not yet indexed - call index.finish().');
         }
-        if (maxResults === 0 || this.numItems === 0 || isNaN(x) || isNaN(y)) return [];
+        // Squaring maxDistance would lose its sign, and a negative or NaN
+        // limit would otherwise never be reached, returning every item.
+        const limit = Math.floor(maxResults);
+        if (!(limit > 0) || !(maxDistance >= 0) || this.numItems === 0 || isNaN(x) || isNaN(y)) return [];
         const {_boxes: boxes, _levelBounds: levelBounds, _indices: indices, nodeSize} = this;
         const nodeSize4 = nodeSize * 4;
         const results = [];
 
         // For a single nearest neighbor, keep the best leaf outside the queue and use its
         // distance to prune the search. Only tree nodes need to go through the heap.
-        const trackNearest = maxResults === 1;
+        const trackNearest = limit === 1;
         let bound = maxDistance * maxDistance;
         let nearest = -1;
 
@@ -449,7 +452,7 @@ export default class Flatbush {
             // if the closest queued entry is a leaf, it's the next result in distance order
             if (top & 1) {
                 results.push(top >>> 1);
-                if (results.length === maxResults) break;
+                if (results.length === limit) break;
                 continue;
             }
 
