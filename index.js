@@ -316,12 +316,12 @@ export default class Flatbush {
             const end = Math.min(nodeIndex + nodeSize * 4, levelBounds[level]);
             const isNode = level !== 0;
             for (let pos = nodeIndex; pos < end; pos += 4) {
-                // Combine the four rejection tests into one branch.
+                // Require all four comparisons to pass so a NaN bound cannot match.
                 const x0 = boxes[pos];
                 const y0 = boxes[pos + 1];
                 const x1 = boxes[pos + 2];
                 const y1 = boxes[pos + 3];
-                if (+(maxX < x0) | +(maxY < y0) | +(minX > x1) | +(minY > y1)) continue;
+                if (!(+(maxX >= x0) & +(maxY >= y0) & +(minX <= x1) & +(minY <= y1))) continue;
 
                 const index = indices[pos >> 2] | 0;
 
@@ -394,7 +394,7 @@ export default class Flatbush {
                 const y0 = boxes[pos + 1];
                 const x1 = boxes[pos + 2];
                 const y1 = boxes[pos + 3];
-                if (+(maxX < x0) | +(maxY < y0) | +(minX > x1) | +(minY > y1)) continue;
+                if (!(+(maxX >= x0) & +(maxY >= y0) & +(minX <= x1) & +(minY <= y1))) continue;
                 const index = indices[pos >> 2] | 0;
                 if (isNode) {
                     // a node fully inside the query has at least one item inside it too

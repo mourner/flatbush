@@ -564,6 +564,16 @@ test('throws on NaN coordinates when indexing or reconstructing', () => {
     assert.throws(() => Flatbush.from(buf), {message: 'Data has items with NaN coordinates.'});
 });
 
+test('a NaN bound matches no boxes', () => {
+    const index = createIndex();
+    for (let i = 0; i < 4; i++) {
+        const box = [0, 0, 100, 100];
+        box[i] = NaN;
+        assert.deepEqual(index.search(...box), []);
+        assert.equal(index.collides(...box), false);
+    }
+});
+
 test('neighbors returns nothing for a NaN query point', () => {
     const index = createIndex();
     assert.deepEqual(index.neighbors(NaN, 50), []);
